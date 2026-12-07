@@ -70,11 +70,12 @@ def coalesce(pending):
 
 class GpuCapture:
     def __init__(self, monitor, metrics, quality=80, hw_cursor=False, damage_tiles=False, tile="32x1080",
-                 max_tiles=24, full_threshold=0.4, frame_timeout_ms=500):
+                 max_tiles=24, full_threshold=0.4, frame_timeout_ms=500, rotate=0):
         if not BINARY.exists() or BINARY.stat().st_mtime < (NATIVE / "gpu_capture.c").stat().st_mtime:
             subprocess.run(["make", "-C", str(NATIVE), "jua254-gpu-capture"], check=True)
         command = [str(BINARY), monitor, "--quality", str(quality), "--frame-timeout-ms", str(frame_timeout_ms)]
         if hw_cursor: command.append("--hw-cursor")
+        if rotate: command += ["--rotate", str(rotate)]
         if damage_tiles: command += ["--damage-tiles", "--tile", tile, "--max-tiles", str(max_tiles), "--full-threshold", str(full_threshold)]
         self.command = command
         self.proc = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0)
@@ -216,6 +217,11 @@ class HardwareCursor:
             if data is not None and written != len(data): raise RuntimeError("short cursor control write")
 
 
+# A screen turned "right" (Hyprland transform 1) shows its portrait capture turned 90 degrees counter-clockwise
+# on the landscape panel, and "left" (transform 3) clockwise. Older Hyprland did this itself; the helper only
+# turns a capture that arrives portrait.
+CAPTURE_ROTATION = {"none": 0, "right": 270, "left": 90}
+
 def check_output_size(constraints, mode):
     """The captured output must match the adapter mode the buffers are laid out for."""
     if not constraints: return
@@ -231,7 +237,8 @@ def run_gpu(args, template, framer, metrics, presentation, telemetry, diagnostic
                  "cursor_moves", "cursor_cropped", "cursor_placeholders", "frames_coalesced", "tiles_sent", "full_sent", "tiles_skipped_need_full", "too_large"):
         metrics[name] = 0
     capture = GpuCapture(args.monitor or "eDP-1", metrics, args.quality, args.hw_cursor, args.damage_tiles,
-                         args.tile, args.max_tiles, args.full_threshold)
+                         args.tile, args.max_tiles, args.full_threshold,
+                         rotate=CAPTURE_ROTATION.get(getattr(args, "rotate", "none"), 0))
     cursor = HardwareCursor(metrics, theme_cursor()) if args.hw_cursor else None
     dev = None; pending = []; need_full = True; period = 1 / args.fps; last_send = 0.0
     stream_started = None; previous_sent = None; next_open = 0.0

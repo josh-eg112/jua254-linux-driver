@@ -405,6 +405,7 @@ def stream_command(name, args, mode=None, rotate="none"):
         capture += ["--damage-tiles"] if getattr(args, "damage_tiles", False) else []
         mode = mode or getattr(args, "mode", DEFAULT_MODE)
         capture += ["--mode", mode] if mode != DEFAULT_MODE else []
+        capture += ["--rotate", rotate] if rotate != "none" else []
     else:
         capture = ["--capture", "wlroots-native", "--encoder", "hardware", "--capture-direct-read", "--capture-zero-copy"]
     cmd = [sys.executable, args.streamer, *capture, "--monitor", name,

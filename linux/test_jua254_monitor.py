@@ -128,7 +128,10 @@ def test_stream_command_gpu_path():
     command = stream_command("HEADLESS-7", Args())
     assert "--damage-tiles" in command and "--hw-cursor" not in command
     Args.no_hw_cursor = False
-    assert "--hw-cursor" not in stream_command("HEADLESS-7", Args(), rotate="right")  # painted into frames instead
+    command = stream_command("HEADLESS-7", Args(), rotate="right")
+    assert "--hw-cursor" not in command  # painted into frames instead
+    assert command[command.index("--rotate") + 1] == "right"  # Hyprland 0.57+ captures it portrait
+    assert "--rotate" not in stream_command("HEADLESS-7", Args())
     Args.no_gpu = True
     command = stream_command("HEADLESS-7", Args())
     assert command[command.index("--capture") + 1] == "wlroots-native" and "--hw-cursor" not in command
