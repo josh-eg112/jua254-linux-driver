@@ -1,6 +1,6 @@
 pkgbase = jua254-linux-driver
 	pkgdesc = Unofficial userspace driver for the j5create JUA254 USB-to-HDMI adapter (Hyprland extended monitor)
-	pkgver = 0.5.0alpha
+	pkgver = 0.5.1alpha
 	pkgrel = 1
 	url = https://github.com/josh-eg112/jua254-linux-driver
 	install = jua254-linux-driver.install
@@ -19,7 +19,7 @@ pkgbase = jua254-linux-driver
 	optdepends = ffmpeg: slower --no-gpu capture path
 	optdepends = libnotify: desktop notification when the adapter needs a replug
 	options = !debug
-	source = jua254-linux-driver-v0.5.0-alpha.tar.gz::https://github.com/josh-eg112/jua254-linux-driver/archive/refs/tags/v0.5.0-alpha.tar.gz
-	sha256sums = 092d276d06fecb15a39253e911cd46e7d724f35f3c800b851199da90e5ddb080
+	source = jua254-linux-driver-v0.5.1-alpha.tar.gz::https://github.com/josh-eg112/jua254-linux-driver/archive/refs/tags/v0.5.1-alpha.tar.gz
+	sha256sums = 6d0479093d170d21a2e61ad2c63467f985ff3ba67b7e0da0cb5c47ccd9698540
 
 pkgname = jua254-linux-driver
