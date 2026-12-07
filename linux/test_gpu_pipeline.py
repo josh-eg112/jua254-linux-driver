@@ -215,3 +215,9 @@ def test_oversized_frame_is_skipped_without_reconnecting():
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"): fn(); print("ok", name)
+
+
+def test_capture_rotation_turns_portrait_back_to_the_panel():
+    # "right" is Hyprland transform 1; confirmed on a real turned screen (2026-12-07).
+    from jua254_gpu import CAPTURE_ROTATION
+    assert CAPTURE_ROTATION == {"none": 0, "right": 270, "left": 90}

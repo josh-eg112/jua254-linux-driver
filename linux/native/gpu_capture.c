@@ -90,6 +90,8 @@ struct app {
     struct ext_image_copy_capture_session_v1 *session;
     struct output_info outputs[32]; int output_count;
     uint32_t width, height; int constraints_done, stopped;
+    /* Encoded (adapter panel) size; differs from the capture size when a portrait capture is turned back. */
+    uint32_t out_w, out_h; int rotate;
     dev_t dmabuf_dev; int have_dmabuf_dev;
     uint32_t fmt_xrgb_count, fmt_argb_count; uint64_t mods_xrgb[64], mods_argb[64];
     struct slot slots[SLOTS];
@@ -193,6 +195,7 @@ static void vpp(struct app *a, VASurfaceID src, struct encoder *e, const VARecta
     p.input_color_properties.color_range = VA_SOURCE_RANGE_FULL;
     p.output_color_properties.color_range = a->full_range ? VA_SOURCE_RANGE_FULL : VA_SOURCE_RANGE_REDUCED;
     p.filter_flags = VA_FILTER_SCALING_FAST;
+    if (!region && a->rotate) p.rotation_state = a->rotate == 90 ? VA_ROTATION_90 : a->rotate == 180 ? VA_ROTATION_180 : VA_ROTATION_270;
     va_check(vaCreateBuffer(a->va, a->vpp_ctx, VAProcPipelineParameterBufferType, sizeof p, 1, &p, &buf), "vpp params");
     va_check(vaBeginPicture(a->va, a->vpp_ctx, e->nv12), "vpp begin");
     va_check(vaRenderPicture(a->va, a->vpp_ctx, &buf, 1), "vpp render");
@@ -471,7 +474,7 @@ static void process(struct app *a, struct frame_state *fs) {
     if (full) {
         uint64_t t = now_ns(); vpp(a, s->surface, &a->full, NULL); vpp_ms += ms_since(t);
     t = now_ns(); size_t len; uint8_t *jpeg = encode_full(a, &len); enc_ms += ms_since(t);
-        emit(a, REC_FULL, 0, 0, a->width, a->height, jpeg, (uint32_t)len, fs->requested_ns, fs->ready_ns);
+        emit(a, REC_FULL, 0, 0, a->out_w, a->out_h, jpeg, (uint32_t)len, fs->requested_ns, fs->ready_ns);
         bytes = len; free(jpeg); a->full_sent++; a->force_full = 0; marked = 0;
     } else {
         for (int ty = 0; ty < rows; ty++) for (int tx = 0; tx < cols; tx++) {
@@ -542,7 +545,7 @@ static int selftest(struct app *a, const char *path, int w, int h, int tx, int t
 
 static void usage(void) {
     fprintf(stderr, "usage: jua254-gpu-capture OUTPUT [--quality N] [--max-bytes N] [--hw-cursor] [--damage-tiles] [--tile WxH] [--max-tiles N]\n"
-                    "       [--full-threshold F] [--limited-range] [--frame-timeout-ms N] [--render-node PATH] [--probe]\n");
+                    "       [--full-threshold F] [--limited-range] [--frame-timeout-ms N] [--render-node PATH] [--rotate 90|180|270] [--probe]\n");
     exit(2);
 }
 
@@ -561,6 +564,7 @@ int main(int argc, char **argv) {
         else if (!strcmp(o, "--limited-range")) a.full_range = 0;
         else if (!strcmp(o, "--frame-timeout-ms") && i + 1 < argc) a.frame_timeout_ms = atoi(argv[++i]);
         else if (!strcmp(o, "--render-node") && i + 1 < argc) render_node = argv[++i];
+        else if (!strcmp(o, "--rotate") && i + 1 < argc) { a.rotate = atoi(argv[++i]); if (a.rotate != 0 && a.rotate != 90 && a.rotate != 180 && a.rotate != 270) usage(); }
         else if (!strcmp(o, "--probe")) a.probe = 1;
         else if (!strcmp(o, "--selftest") && i + 1 < argc) selftest_path = argv[++i];
         else if (!strcmp(o, "--selftest-tile-at") && i + 1 < argc) { if (sscanf(argv[++i], "%d,%d", &selftest_x, &selftest_y) != 2) usage(); }
@@ -570,6 +574,7 @@ int main(int argc, char **argv) {
     if (selftest_path) {
         /* selftest: OUTPUT is WxH of the input file; no Wayland involved. */
         if (!wanted || sscanf(wanted, "%ux%u", &a.width, &a.height) != 2) usage();
+        a.out_w = a.width; a.out_h = a.height; a.rotate = 0;
         int fd = open(render_node ? render_node : "/dev/dri/renderD128", O_RDWR | O_CLOEXEC); if (fd < 0) die("open render node");
         a.va = vaGetDisplayDRM(fd); int ma, mi; va_check(vaInitialize(a.va, &ma, &mi), "vaInitialize");
         va_check(vaCreateConfig(a.va, VAProfileNone, VAEntrypointVideoProc, NULL, 0, &a.vpp_config), "vpp config");
@@ -605,6 +610,12 @@ int main(int argc, char **argv) {
     ext_image_capture_source_v1_destroy(source);
     while (!a.constraints_done && !a.stopped && wl_display_dispatch(a.display) >= 0) {}
     if (a.stopped || !a.width || !a.height) die("capture constraints failed");
+    /* Hyprland 0.57+ captures a turned output in its logical (portrait) orientation, while older versions
+     * handed over the landscape panel buffer. Only turn a 90/270 capture that is actually portrait, so both work. */
+    if ((a.rotate == 90 || a.rotate == 270) && a.width > a.height) a.rotate = 0;
+    a.out_w = (a.rotate == 90 || a.rotate == 270) ? a.height : a.width;
+    a.out_h = (a.rotate == 90 || a.rotate == 270) ? a.width : a.height;
+    if (a.rotate) a.damage_tiles = 0; /* tiles are cut from the unturned capture; send full frames */
 
     char node[64] = {0};
     if (!render_node && a.have_dmabuf_dev) {
@@ -615,8 +626,8 @@ int main(int argc, char **argv) {
         }
     }
     if (!render_node) render_node = node[0] ? node : "/dev/dri/renderD128";
-    fprintf(stderr, "{\"event\":\"constraints\",\"output\":\"%s\",\"width\":%u,\"height\":%u,\"dmabuf_dev\":\"%u:%u\",\"render_node\":\"%s\",\"xrgb_modifiers\":%u,\"argb_modifiers\":%u,\"hw_cursor\":%s}\n",
-            wanted, a.width, a.height, major(a.dmabuf_dev), minor(a.dmabuf_dev), render_node, a.fmt_xrgb_count, a.fmt_argb_count, a.hw_cursor ? "true" : "false");
+    fprintf(stderr, "{\"event\":\"constraints\",\"output\":\"%s\",\"width\":%u,\"height\":%u,\"capture_width\":%u,\"capture_height\":%u,\"rotate\":%d,\"dmabuf_dev\":\"%u:%u\",\"render_node\":\"%s\",\"xrgb_modifiers\":%u,\"argb_modifiers\":%u,\"hw_cursor\":%s}\n",
+            wanted, a.out_w, a.out_h, a.width, a.height, a.rotate, major(a.dmabuf_dev), minor(a.dmabuf_dev), render_node, a.fmt_xrgb_count, a.fmt_argb_count, a.hw_cursor ? "true" : "false");
     if (a.probe) return 0;
 
     int drm_fd = open(render_node, O_RDWR | O_CLOEXEC); if (drm_fd < 0) die("open render node");
@@ -624,9 +635,15 @@ int main(int argc, char **argv) {
     a.va = vaGetDisplayDRM(drm_fd); int major_v, minor_v;
     va_check(vaInitialize(a.va, &major_v, &minor_v), "vaInitialize");
     va_check(vaCreateConfig(a.va, VAProfileNone, VAEntrypointVideoProc, NULL, 0, &a.vpp_config), "vpp config");
-    va_check(vaCreateContext(a.va, a.vpp_config, a.width, a.height, 0, NULL, 0, &a.vpp_ctx), "vpp context");
+    va_check(vaCreateContext(a.va, a.vpp_config, a.out_w, a.out_h, 0, NULL, 0, &a.vpp_ctx), "vpp context");
+    if (a.rotate) {
+        VAProcPipelineCaps caps = {0};
+        va_check(vaQueryVideoProcPipelineCaps(a.va, a.vpp_ctx, NULL, 0, &caps), "vpp caps");
+        uint32_t want = a.rotate == 90 ? VA_ROTATION_90 : a.rotate == 180 ? VA_ROTATION_180 : VA_ROTATION_270;
+        if (!(caps.rotation_flags & (1u << want))) die("VA video processor cannot rotate");
+    }
     uint32_t format; alloc_slots(&a, gbm, &format);
-    encoder_init(&a, &a.full, a.width, a.height);
+    encoder_init(&a, &a.full, a.out_w, a.out_h);
     if (a.damage_tiles) {
         if (a.tile_w > (int)a.width) a.tile_w = a.width;
         if (a.tile_h > (int)a.height) a.tile_h = a.height;
@@ -634,7 +651,7 @@ int main(int argc, char **argv) {
     }
     fprintf(stderr, "{\"event\":\"ready\",\"backend\":\"ext-image-copy-dmabuf-vaapi\",\"format\":\"%.4s\",\"modifier\":\"0x%016llx\",\"stride\":%u,\"width\":%u,\"height\":%u,"
             "\"quality\":%d,\"full_range\":%s,\"damage_tiles\":%s,\"tile\":\"%dx%d\",\"vendor\":\"%s\"}\n",
-            (char *)&format, (unsigned long long)a.slots[0].modifier, a.slots[0].stride, a.width, a.height, a.quality,
+            (char *)&format, (unsigned long long)a.slots[0].modifier, a.slots[0].stride, a.out_w, a.out_h, a.quality,
             a.full_range ? "true" : "false", a.damage_tiles ? "true" : "false", a.tile_w, a.tile_h, vaQueryVendorString(a.va));
     fflush(stderr);
 
